@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { isCancel } from 'axios';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet } from 'react-native';
 
@@ -14,6 +14,11 @@ type Post = {
 
 const API_URL = 'https://jsonplaceholder.typicode.com/posts?_limit=10';
 
+const fetchPosts = async (signal?: AbortSignal): Promise<Post[]> => {
+  const response = await axios.get<Post[]>(API_URL, { signal });
+  return response.data;
+};
+
 export default function Notes() {
   const theme = useTheme();
 
@@ -25,8 +30,8 @@ export default function Notes() {
     setLoading(true);
     setError('');
     try {
-      const response = await axios.get<Post[]>(API_URL);
-      setPosts(response.data);
+      const data = await fetchPosts();
+      setPosts(data);
     } catch (err) {
       console.log('API error', err);
       setError('Could not load notes. Check your internet connection and try again.');
@@ -36,8 +41,22 @@ export default function Notes() {
   }, []);
 
   useEffect(() => {
-    loadPosts();
-  }, [loadPosts]);
+    const controller = new AbortController();
+    fetchPosts(controller.signal)
+      .then((data) => {
+        setPosts(data);
+        setError('');
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (isCancel(err)) return;
+        console.log('API error', err);
+        setError('Could not load notes. Check your internet connection and try again.');
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, []);
 
   return (
     <ThemedView style={styles.container}>
