@@ -1,9 +1,10 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { addDoc, collection, deleteDoc, doc, getDocs, updateDoc } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, TextInput } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, TextInput } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { db } from '@/config/firebase';
 import { useTheme } from '@/hooks/use-theme';
 
 type Assignment = {
@@ -12,52 +13,31 @@ type Assignment = {
   due: string;
 };
 
-const STORAGE_KEY = 'assignments';
-
-const DEFAULT_ITEMS: Assignment[] = [
-  { id: '1', title: 'MAD Assignment', due: '5 October' },
-  { id: '2', title: 'Web Technologies Assignment', due: '8 October' },
-  { id: '3', title: 'Database Quiz', due: '10 October' },
-  { id: '4', title: 'Programming Assignment', due: '12 October' },
-];
-
 export default function Assignments() {
   const theme = useTheme();
 
   const [items, setItems] = useState<Assignment[]>([]);
-  const [loaded, setLoaded] = useState(false);
   const [title, setTitle] = useState('');
   const [due, setDue] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
-  // Load saved data when the screen opens
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const saved = await AsyncStorage.getItem(STORAGE_KEY);
-        if (saved !== null) {
-          setItems(JSON.parse(saved));
-        } else {
-          setItems(DEFAULT_ITEMS);
-        }
-      } catch (error) {
-        console.log('Load error', error);
-        setItems(DEFAULT_ITEMS);
-      } finally {
-        setLoaded(true);
-      }
-    };
-    load();
-  }, []);
+  // READ
+  const loadItems = async () => {
+    try {
+      const snapshot = await getDocs(collection(db, 'assignments'));
+      setItems(
+        snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Assignment, 'id'>) }))
+      );
+    } catch (error) {
+      console.log('Load error', error);
+      Alert.alert('Error', 'Could not load assignments');
+    }
+  };
 
-  // Save every time the list changes
   useEffect(() => {
-    if (!loaded) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items)).catch((error) =>
-      console.log('Save error', error)
-    );
-  }, [items, loaded]);
+    loadItems();
+  }, []);
 
   const resetForm = () => {
     setTitle('');
@@ -65,22 +45,32 @@ export default function Assignments() {
     setEditingId(null);
   };
 
-  // Create and Update
-  const handleSave = () => {
+  // CREATE and UPDATE
+  const handleSave = async () => {
     const cleanTitle = title.trim();
     if (!cleanTitle) return;
     const cleanDue = due.trim() || 'No date';
 
-    if (editingId) {
-      setItems(
-        items.map((item) =>
-          item.id === editingId ? { ...item, title: cleanTitle, due: cleanDue } : item
-        )
-      );
-    } else {
-      setItems([{ id: Date.now().toString(), title: cleanTitle, due: cleanDue }, ...items]);
+    try {
+      if (editingId) {
+        await updateDoc(doc(db, 'assignments', editingId), {
+          title: cleanTitle,
+          due: cleanDue,
+        });
+        Alert.alert('Updated', 'Assignment updated in Firebase');
+      } else {
+        const docRef = await addDoc(collection(db, 'assignments'), {
+          title: cleanTitle,
+          due: cleanDue,
+        });
+        Alert.alert('Saved', `Assignment stored in Firebase (ID: ${docRef.id})`);
+      }
+      resetForm();
+      loadItems();
+    } catch (error) {
+      console.log('Save error', error);
+      Alert.alert('Error', 'Could not save assignment');
     }
-    resetForm();
   };
 
   const startEdit = (item: Assignment) => {
@@ -89,10 +79,16 @@ export default function Assignments() {
     setEditingId(item.id);
   };
 
-  // Delete
-  const deleteItem = (id: string) => {
-    setItems(items.filter((item) => item.id !== id));
-    if (editingId === id) resetForm();
+  // DELETE
+  const deleteItem = async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'assignments', id));
+      if (editingId === id) resetForm();
+      loadItems();
+    } catch (error) {
+      console.log('Delete error', error);
+      Alert.alert('Error', 'Could not delete assignment');
+    }
   };
 
   // Search / filter
@@ -128,9 +124,7 @@ export default function Assignments() {
 
       <ThemedView style={styles.buttonRow}>
         <Pressable style={[styles.button, styles.saveButton]} onPress={handleSave}>
-          <ThemedText style={styles.buttonText}>
-            {editingId ? 'Update' : 'Add'}
-          </ThemedText>
+          <ThemedText style={styles.buttonText}>{editingId ? 'Update' : 'Add'}</ThemedText>
         </Pressable>
         {editingId && (
           <Pressable style={[styles.button, styles.cancelButton]} onPress={resetForm}>
@@ -152,9 +146,7 @@ export default function Assignments() {
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
-        ListEmptyComponent={
-          <ThemedText style={styles.empty}>No assignments found.</ThemedText>
-        }
+        ListEmptyComponent={<ThemedText style={styles.empty}>No assignments found.</ThemedText>}
         renderItem={({ item }) => (
           <ThemedView type="backgroundElement" style={styles.card}>
             <ThemedView type="backgroundElement" style={styles.info}>
